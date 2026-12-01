@@ -17,6 +17,7 @@ from .config import (
     LEGACY_PIPELINE_VERSION, NOTIONAL_BUCKETS, UNIVERSE_TICKER_SET, Z_BUCKETS,
 )
 from .db import connect
+from .feature_evidence import build_feature_evidence, store_feature_evidence
 
 logger = logging.getLogger("SignalLedger.Ingest")
 
@@ -475,9 +476,15 @@ def ingest_file(path, conn=None):
             "INSERT OR IGNORE INTO runs(run_id,generated_at,regime,brief_sha256,pipeline_version) VALUES(?,?,?,?,?)",
             (run_id, generated_at, regime, sha, pipeline_version),
         )
-        _store_run_evidence(conn, run_id, _run_evidence(data, generated_at, sha))
+        run_evidence = _run_evidence(data, generated_at, sha)
+        _store_run_evidence(conn, run_id, run_evidence)
         _store_run_cohort(conn, run_id, cohort)
-        for signal in _iter_signals(data, run_id, pipeline_version, cohort):
+        signals = list(_iter_signals(data, run_id, pipeline_version, cohort))
+        store_feature_evidence(conn, build_feature_evidence(
+            data, run_id=run_id, pipeline_version=pipeline_version,
+            brief_sha256=sha, cohort=cohort, run_evidence=run_evidence, signals=signals,
+        ))
+        for signal in signals:
             inserted = conn.execute(
                 """INSERT OR IGNORE INTO signals(
                      record_id,source_record_id,family,subtype,ticker,direction,strength,
@@ -495,6 +502,9 @@ def ingest_file(path, conn=None):
                 )
             _retain_sighting(conn, signal, run_id, generated_at, regime)
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         if owns_connection:
             conn.close()

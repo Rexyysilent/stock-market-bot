@@ -26,6 +26,51 @@ exposures and actual decision-completion times belong in
 | Are indexes and continuous futures stock opportunities? | They remain visible as unsupported observations and enter neither stock-relative capture nor direction metrics |
 | Are the resulting rates validated predictive accuracy? | No. They are descriptive rates within each era/cohort/policy-timing partition, with explicit counts and missingness |
 
+## Retained technical observations
+
+Ledger ingestion also writes an immutable `ledger-feature-evidence-1` audit.
+It keeps one row for every archived cohort member, plus any explicitly observed
+outside-cohort technical records. This distinguishes an absent classification
+from an absent observation: a retained RSI divergence can be inspected even
+when the existing ledger emitted no classification for that instrument.
+
+```sh
+python -m ledger features --db ledger/ledger.db --run-id 2026-11-30_220000Z
+python -m ledger features --db ledger/ledger.db --run-id 2026-11-30_220000Z --ticker SYNTH-A
+```
+
+The example run and symbol are illustrative. The command reads an existing
+database without creating or migrating it. Old runs say `not_recorded` until
+their exact archived bytes are ingested again. Archive mutation is refused.
+
+Each technical observation retains its archive SHA-256, JSON pointer, declared
+source ID, source time, observation time, session identity, actual feature values
+and explanatory reasons. Zero, null, absent fields, provider errors, invalid
+numbers and missing records have separate states. Multiple values remain in
+their separate source rows; no voting, averaging or inferred direction occurs.
+Naive or missing timestamps remain unknown rather than borrowing run time.
+
+`diagnostic_eligibility` describes only the audit's instrument scope, declared
+clock ordering, completed-session identity and measurement-field checks.
+It is not production eligibility, source authenticity or permission to train a
+model. The bound `archive_quality` retains failed/synthetic/unknown run markers;
+the existing verifier's quality gates still govern its population. Missing
+provider health cannot be inferred from an empty technical section.
+
+Existing admitted classification IDs appear as context. A shared symbol or a
+matching source ID does not establish that a confluence used a technical row;
+`classification_lineage_assessed` remains false. Only an archive's explicit
+withheld marker populates `explicitly_withheld_technical_source_ids`. The audit
+does not invent a reason why an unclassified observation was not selected.
+
+The audit payload is sealed and bound to the original archive, quality record,
+cohort and pipeline era. SQLite rejects updates/deletes through ordinary writes;
+read/replay also checks the seal. This is local integrity checking, not an
+external custody attestation. The additive diagnostic changes no historical
+archive, production classification, outcome, frozen policy or measurement era.
+Its current feature scope is technical observations; it does not claim complete
+candidate-rejection coverage for every acquisition family.
+
 ## Freeze a study and retain successive reviews
 
 The monitoring commands are a local bridge to repeated evaluation:
