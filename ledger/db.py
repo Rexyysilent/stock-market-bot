@@ -3,6 +3,7 @@ import sqlite3
 from pathlib import Path
 
 from .config import DB_PATH
+from .feature_evidence import SCHEMA as _FEATURE_EVIDENCE_SCHEMA
 from .prices import _CACHE_SCHEMA
 
 
@@ -159,6 +160,7 @@ def connect(path=DB_PATH):
     # required by SQLite: a foreign key may name a table created later.)
     conn.executescript(_CACHE_SCHEMA)
     conn.executescript(SCHEMA)
+    conn.executescript(_FEATURE_EVIDENCE_SCHEMA)
     cohort_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(run_cohorts)")
     }

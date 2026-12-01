@@ -51,6 +51,7 @@ CHECKS = (
     'test_headline_publication.py',
     'test_export_schema.py',
     'test_signal_ledger.py',
+    'test_feature_evidence.py',
     'test_sniper_signals.py',
     'test_timestamp_policy.py',
     'test_source_freshness.py',
