@@ -9,8 +9,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 CONTRACT = "ledger-feature-evidence-1"
-# Recorded in newly sealed rows only. Replay never rewrites or rejects a stored row for
-# derived-content differences; see store_feature_evidence.
+# Recorded in newly sealed rows only. Bump it whenever derived content changes: replay
+# keeps a row sealed at an older version as it is, but rejects any difference from a row
+# sealed at this version as a mutation; see store_feature_evidence.
 DERIVATION_VERSION = 3
 NUMERIC_FEATURES = (
     "rsi", "volume_ratio", "sma_50", "sma_200", "pct_from_52w_high",
@@ -352,6 +353,9 @@ def read_feature_evidence(db_path, run_id, *, ticker=None):
                 or quality is None or _sha(audit.get("archive_quality")) != quality["metadata_sha256"]
                 or _canonical(audit.get("archive_quality")) != quality["metadata_json"]):
             raise ValueError("feature evidence cohort or quality binding mismatch")
+        # A row sealed by older derivation code stays authoritative; tell readers so.
+        audit = {**audit, "derivation_current":
+                 audit.get("derivation_version") == DERIVATION_VERSION}
         if ticker is not None:
             ticker = ticker.strip().upper()
             if not any(row["ticker"] == ticker for row in audit["rows"]):
