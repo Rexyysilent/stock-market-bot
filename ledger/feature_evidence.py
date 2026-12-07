@@ -223,7 +223,7 @@ def build_feature_evidence(data, *, run_id, pipeline_version, brief_sha256, coho
         classifications = sorted(admitted.get(ticker, []), key=lambda item: item["record_id"])
         multiple_values = []
         for name in NUMERIC_FEATURES + TEXT_FEATURES:
-            values = {_canonical(feature["value"])
+            values = {feature["value"]
                       for record in records for feature in record["features"]
                       if feature["feature"] == name and feature["status"] == "recorded"}
             if len(values) > 1:
@@ -316,6 +316,10 @@ def read_feature_evidence(db_path, run_id, *, ticker=None):
                 or _canonical(audit.get("archive_quality")) != quality["metadata_json"]):
             raise ValueError("feature evidence cohort or quality binding mismatch")
         if ticker is not None:
+            ticker = ticker.strip().upper()
+            if not any(row["ticker"] == ticker for row in audit["rows"]):
+                return {"status": "ticker_not_in_audit", **audit, "rows": [],
+                        "ticker_filter": ticker}
             audit = {**audit, "rows": [row for row in audit["rows"] if row["ticker"] == ticker],
                      "ticker_filter": ticker}
         return {"status": "recorded", **audit}
