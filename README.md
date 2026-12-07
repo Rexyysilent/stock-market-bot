@@ -349,6 +349,14 @@ supplied with `monitor-run --archives PATH`. A report with no eligible archives
 says so; elapsed weeks alone never establish accuracy. No scheduler is installed
 by these commands. See the [verification guide](docs/SIGNAL_VERIFICATION.md).
 
+### Technical observation audit
+
+Use `python -m ledger features --run-id ARCHIVE_STEM` to inspect retained
+technical observations separately from emitted classifications. The immutable
+audit preserves source clocks, missing values, withheld markers and archive
+pointers. A missing classification never becomes proof of absent evidence.
+See the [technical observation contract](docs/SIGNAL_VERIFICATION.md#retained-technical-observations).
+
 ### Listing coverage audit
 
 ```sh

@@ -102,6 +102,10 @@ def main(argv=None):
     sub.add_parser("ingest", help="ingest canonical archived briefs")
     sub.add_parser("update", help="ingest, mature outcomes, and write stats")
     sub.add_parser("rebuild", help="atomically rebuild ledger and stats")
+    features = sub.add_parser("features", help="Inspect technical evidence without changing classifications")
+    features.add_argument("--db", type=Path, default=DB_PATH)
+    features.add_argument("--run-id", required=True, help="Exact canonical archive run ID")
+    features.add_argument("--ticker", help="Optional exact archived symbol")
     legacy = sub.add_parser("import-legacy", help="copy legacy briefs into canonical archives")
     legacy.add_argument("--source", default="briefs")
     verify = sub.add_parser("verify", help="Measure all archived cohort members, including no-classification runs")
@@ -132,6 +136,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
+    if args.command == "features":
+        from .feature_evidence import read_feature_evidence
+        try:
+            result = read_feature_evidence(args.db, args.run_id, ticker=args.ticker)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            parser.exit(2, f"Error: {exc}\n")
+        print(json.dumps(result, indent=2, ensure_ascii=True, allow_nan=False))
+        return 0
     if args.command in ("verify", "monitor-init", "monitor-run", "monitor-status"):
         try:
             result = _verification_command(args)
