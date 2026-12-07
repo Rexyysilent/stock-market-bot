@@ -9,6 +9,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 CONTRACT = "ledger-feature-evidence-1"
+# Recorded in newly sealed rows only. Replay never rewrites or rejects a stored row for
+# derived-content differences; see store_feature_evidence.
+DERIVATION_VERSION = 2
 NUMERIC_FEATURES = (
     "rsi", "volume_ratio", "sma_50", "sma_200", "pct_from_52w_high",
     "pct_from_52w_low", "daily_change_pct", "volume_ratio_z",
@@ -249,7 +252,8 @@ def build_feature_evidence(data, *, run_id, pipeline_version, brief_sha256, coho
             "classification_lineage_assessed": False,
         })
     return {
-        "contract": CONTRACT, "run_id": run_id, "pipeline_version": pipeline_version,
+        "contract": CONTRACT, "derivation_version": DERIVATION_VERSION,
+        "run_id": run_id, "pipeline_version": pipeline_version,
         "brief_sha256": brief_sha256, "cohort_sha256": cohort["cohort_sha256"],
         "archive_quality": run_evidence,
         "cohort_status": cohort["status"], "technical_section_status": section_status,
@@ -265,15 +269,32 @@ def build_feature_evidence(data, *, run_id, pipeline_version, brief_sha256, coho
     }
 
 
+def _binding(audit):
+    return (audit.get("run_id"), audit.get("pipeline_version"), audit.get("brief_sha256"),
+            audit.get("cohort_sha256"), _canonical(audit.get("archive_quality")))
+
+
 def store_feature_evidence(conn, audit):
+    """Seal the audit once. On replay only the archive binding must match.
+
+    Derived content (classifications, reasons, eligibility) may legitimately change
+    with later extraction code; the first sealed row stays authoritative for it.
+    """
     payload = _canonical(audit)
     stored = (audit["brief_sha256"], payload, hashlib.sha256(payload.encode("utf-8")).hexdigest())
     existing = conn.execute(
         "SELECT brief_sha256,payload_json,payload_sha256 FROM feature_evidence_runs "
         "WHERE run_id=? AND contract=?", (audit["run_id"], CONTRACT),
     ).fetchone()
-    if existing is not None and tuple(existing) != stored:
-        raise ValueError(f"feature evidence mutation detected for run {audit['run_id']}")
+    if existing is not None:
+        try:
+            sealed = json.loads(existing[1])
+            same = (existing[0] == audit["brief_sha256"] and isinstance(sealed, dict)
+                    and _binding(sealed) == _binding(audit))
+        except (TypeError, ValueError):
+            same = False
+        if not same:
+            raise ValueError(f"feature evidence mutation detected for run {audit['run_id']}")
     if existing is not None:
         return
     conn.execute(
