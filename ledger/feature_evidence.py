@@ -61,6 +61,15 @@ def _clock(value):
         return None, "invalid"
 
 
+def _local_date(value):
+    """Calendar date of a declared timestamp in its own UTC offset (exchange-local)."""
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError, OverflowError):
+        return None
+    return parsed.date().isoformat() if parsed.utcoffset() is not None else None
+
+
 def _z(value):
     return value.isoformat().replace("+00:00", "Z") if value else None
 
@@ -152,7 +161,7 @@ def _observation(row, pointer, *, data, cohort, ticker, brief_sha256):
     if source_session and expected and source_session != expected:
         blockers.append("stale_source_session" if source_session < expected
                         else "source_session_after_latest_completed")
-    if source and source_session and source.date().isoformat() != source_session:
+    if source and source_session and _local_date(row.get("as_of")) != source_session:
         blockers.append("source_timestamp_session_mismatch")
     if row.get("session_complete") is False:
         blockers.append("source_session_incomplete")

@@ -268,6 +268,86 @@ class FeatureEvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown archive run", result.stderr)
 
+    def test_replay_keeps_sealed_evidence_when_only_derivation_differs(self):
+        import ledger.ingest as ingest_module
+        self.ingest()
+        before = tuple(self.conn.execute("SELECT * FROM feature_evidence_runs").fetchone())
+        real = ingest_module.build_feature_evidence
+
+        def changed(*args, **kwargs):
+            audit = real(*args, **kwargs)
+            audit["rows"][0]["eligibility_reasons_note"] = "newer derivation"
+            for obs in audit["rows"][0]["observations"]:
+                obs["eligibility_reasons"] = ["some_new_reason"]
+            return audit
+        with patch("ledger.ingest.build_feature_evidence", side_effect=changed):
+            ingest_file(self.archive, self.conn)
+        self.assertEqual(before, tuple(self.conn.execute("SELECT * FROM feature_evidence_runs").fetchone()))
+
+    def test_replay_with_binding_mismatch_is_still_rejected(self):
+        import ledger.ingest as ingest_module
+        self.ingest()
+        real = ingest_module.build_feature_evidence
+        for key, value in (("cohort_sha256", "0" * 64), ("archive_quality", {"x": 1}),
+                           ("brief_sha256", "1" * 64)):
+            def changed(*args, key=key, value=value, **kwargs):
+                audit = real(*args, **kwargs)
+                audit[key] = value
+                return audit
+            with patch("ledger.ingest.build_feature_evidence", side_effect=changed):
+                with self.assertRaisesRegex(ValueError, "mutation detected"):
+                    ingest_file(self.archive, self.conn)
+            self.conn.rollback()
+
+    def test_session_is_compared_in_source_utc_offset(self):
+        data = document()
+        data["run_context"]["latest_completed_session"] = "2026-11-30"
+        data["sections"]["technicals"][0]["as_of"] = "2026-11-30T00:00:00+09:00"
+        data["sections"]["technicals"][0]["observed_at"] = "2026-11-30T21:59:00Z"
+        record = self.row(self.ingest(data))["observations"][0]
+        self.assertNotIn("source_timestamp_session_mismatch", record["eligibility_reasons"])
+
+    def test_cli_output_is_safe_on_cp1252_redirected_stdout(self):
+        data = document()
+        data["sections"]["technicals"][0]["alerts"] = ["🔥 hot ⚠️"]
+        self.ingest(data)
+        env = {**__import__("os").environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+        command = [sys.executable, "-m", "ledger", "features", "--db", str(self.db),
+                   "--run-id", self.archive.stem]
+        result = subprocess.run(command, capture_output=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("ascii", "replace"))
+        alerts = json.loads(result.stdout.decode("ascii"))["rows"][0]["observations"][0]["alerts"]
+        self.assertEqual(alerts, ["🔥 hot ⚠️"])
+
+    def test_immature_baseline_marker_is_kept_and_blocks_eligibility(self):
+        data = document()
+        data["sections"]["technicals"][0].update(
+            volume_ratio_z=3.0, volume_ratio_baseline_n=17,
+            volume_ratio_baseline_immature=True)
+        record = self.row(self.ingest(data))["observations"][0]
+        features = {f["feature"]: f for f in record["features"]}
+        self.assertEqual(features["volume_ratio_baseline_immature"],
+                         {"feature": "volume_ratio_baseline_immature",
+                          "status": "recorded", "value": True})
+        self.assertIn("volume_ratio_baseline_immature", record["eligibility_reasons"])
+        self.assertNotEqual(record["diagnostic_eligibility"], "eligible")
+
+    def test_equal_numeric_values_are_not_a_conflict(self):
+        data = document()
+        second = copy.deepcopy(data["sections"]["technicals"][0])
+        second.update(rsi=30, record_id="synthetic-technical-b")
+        data["sections"]["technicals"].append(second)
+        row = self.row(self.ingest(data))
+        self.assertEqual(row["multiple_record_values"], [])
+
+    def test_ticker_filter_is_uppercased_and_unknown_ticker_reported(self):
+        self.ingest()
+        lower = read_feature_evidence(self.db, self.archive.stem, ticker="synth-a")
+        self.assertEqual([r["ticker"] for r in lower["rows"]], ["SYNTH-A"])
+        unknown = read_feature_evidence(self.db, self.archive.stem, ticker="nope")
+        self.assertEqual(unknown["status"], "ticker_not_in_audit")
+        self.assertEqual(unknown["rows"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
