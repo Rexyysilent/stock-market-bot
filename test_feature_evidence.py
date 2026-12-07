@@ -400,6 +400,16 @@ class FeatureEvidenceTests(unittest.TestCase):
         self.assertEqual(record["diagnostic_eligibility"], "unknown")
         self.assertIn("no_recorded_measurement", record["eligibility_reasons"])
 
+    def test_only_baseline_count_is_not_a_recorded_measurement(self):
+        data = document()
+        row = data["sections"]["technicals"][0]
+        for name in ("rsi", "daily_change_pct", "rsi_divergence"):
+            row.pop(name)
+        row["volume_ratio_baseline_n"] = 30
+        record = self.row(self.ingest(data))["observations"][0]
+        self.assertEqual(record["diagnostic_eligibility"], "unknown")
+        self.assertIn("no_recorded_measurement", record["eligibility_reasons"])
+
     def test_nonutc_offset_date_differing_from_session_is_flagged(self):
         data = document()
         data["sections"]["technicals"][0]["as_of"] = "2026-11-29T23:00:00+09:00"
