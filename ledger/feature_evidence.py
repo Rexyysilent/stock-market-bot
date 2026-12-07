@@ -15,6 +15,7 @@ NUMERIC_FEATURES = (
     "volume_ratio_baseline_n",
 )
 TEXT_FEATURES = ("trend", "rsi_divergence")
+BOOL_FEATURES = ("volume_ratio_baseline_immature", "vulture")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS feature_evidence_runs (
   run_id TEXT NOT NULL REFERENCES runs(run_id),
@@ -112,6 +113,8 @@ def _feature(row, name):
             elif name == "daily_change_pct":
                 valid = value >= -100
         status = "recorded" if valid else "invalid"
+    elif name in BOOL_FEATURES:
+        status = "recorded" if type(value) is bool else "invalid"
     else:
         status = "recorded" if isinstance(value, str) and value else "invalid"
     return {"feature": name, "status": status,
@@ -119,7 +122,7 @@ def _feature(row, name):
 
 
 def _observation(row, pointer, *, data, cohort, ticker, brief_sha256):
-    features = [_feature(row, name) for name in NUMERIC_FEATURES + TEXT_FEATURES]
+    features = [_feature(row, name) for name in NUMERIC_FEATURES + TEXT_FEATURES + BOOL_FEATURES]
     source, source_status = _clock(row.get("as_of"))
     observed, observed_status = _clock(row.get("observed_at"))
     completed, completed_status = _clock(data.get("generated_at"))
@@ -140,6 +143,9 @@ def _observation(row, pointer, *, data, cohort, ticker, brief_sha256):
         blockers.append("source_record_reports_error")
     if not any(item["status"] == "recorded" for item in features):
         unknowns.append("no_recorded_measurement")
+    if any(item["feature"] == "volume_ratio_baseline_immature"
+           and item["status"] == "recorded" and item["value"] is True for item in features):
+        blockers.append("volume_ratio_baseline_immature")
     if any(item["status"] == "invalid" for item in features):
         blockers.append("invalid_measurement")
     for label, stamp, status in (
@@ -222,7 +228,7 @@ def build_feature_evidence(data, *, run_id, pipeline_version, brief_sha256, coho
         records = observations.get(ticker, [])
         classifications = sorted(admitted.get(ticker, []), key=lambda item: item["record_id"])
         multiple_values = []
-        for name in NUMERIC_FEATURES + TEXT_FEATURES:
+        for name in NUMERIC_FEATURES + TEXT_FEATURES + BOOL_FEATURES:
             values = {feature["value"]
                       for record in records for feature in record["features"]
                       if feature["feature"] == name and feature["status"] == "recorded"}
