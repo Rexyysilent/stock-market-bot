@@ -308,6 +308,15 @@ class FeatureEvidenceTests(unittest.TestCase):
         self.assertEqual(before, tuple(self.conn.execute("SELECT * FROM feature_evidence_runs").fetchone()))
         self.assertEqual(read_feature_evidence(self.db, self.archive.stem)["status"], "recorded")
 
+    def test_read_marks_whether_derivation_is_current(self):
+        self.ingest()
+        self.assertIs(read_feature_evidence(self.db, self.archive.stem)["derivation_current"], True)
+
+    def test_read_marks_older_derivation_as_not_current(self):
+        self._seal_older_version(2)
+        saved = read_feature_evidence(self.db, self.archive.stem, ticker="SYNTH-A")
+        self.assertIs(saved["derivation_current"], False)
+
     def test_same_version_replay_difference_is_a_mutation(self):
         import ledger.ingest as ingest_module
         self.ingest()
@@ -396,6 +405,16 @@ class FeatureEvidenceTests(unittest.TestCase):
         for name in ("rsi", "daily_change_pct", "rsi_divergence"):
             row.pop(name)
         row["vulture"] = False
+        record = self.row(self.ingest(data))["observations"][0]
+        self.assertEqual(record["diagnostic_eligibility"], "unknown")
+        self.assertIn("no_recorded_measurement", record["eligibility_reasons"])
+
+    def test_only_baseline_count_is_not_a_recorded_measurement(self):
+        data = document()
+        row = data["sections"]["technicals"][0]
+        for name in ("rsi", "daily_change_pct", "rsi_divergence"):
+            row.pop(name)
+        row["volume_ratio_baseline_n"] = 30
         record = self.row(self.ingest(data))["observations"][0]
         self.assertEqual(record["diagnostic_eligibility"], "unknown")
         self.assertIn("no_recorded_measurement", record["eligibility_reasons"])
