@@ -144,10 +144,15 @@ def _observation(row, pointer, *, data, cohort, ticker, brief_sha256):
         unknowns.append("invalid_signal_eligibility_marker")
     if row.get("error"):
         blockers.append("source_record_reports_error")
-    if not any(item["status"] == "recorded" for item in features):
+    # Boolean markers and the baseline-maturity fields annotate a measurement; alone they
+    # are not one.
+    if not any(item["status"] == "recorded" and item["feature"] not in BOOL_FEATURES
+               for item in features):
         unknowns.append("no_recorded_measurement")
-    if any(item["feature"] == "volume_ratio_baseline_immature"
-           and item["status"] == "recorded" and item["value"] is True for item in features):
+    by_name = {item["feature"]: item for item in features}
+    if (by_name["volume_ratio_z"]["status"] == "recorded"
+            and by_name["volume_ratio_baseline_immature"]["status"] == "recorded"
+            and by_name["volume_ratio_baseline_immature"]["value"] is True):
         blockers.append("volume_ratio_baseline_immature")
     if any(item["status"] == "invalid" for item in features):
         blockers.append("invalid_measurement")
@@ -275,10 +280,11 @@ def _binding(audit):
 
 
 def store_feature_evidence(conn, audit):
-    """Seal the audit once. On replay only the archive binding must match.
+    """Seal the audit once. On replay the stored seal and archive binding must match.
 
-    Derived content (classifications, reasons, eligibility) may legitimately change
-    with later extraction code; the first sealed row stays authoritative for it.
+    Derived content may differ only when the stored derivation_version is not the current
+    one (older code); the first sealed row stays authoritative. Same-version differences
+    are mutations.
     """
     payload = _canonical(audit)
     stored = (audit["brief_sha256"], payload, hashlib.sha256(payload.encode("utf-8")).hexdigest())
@@ -290,7 +296,10 @@ def store_feature_evidence(conn, audit):
         try:
             sealed = json.loads(existing[1])
             same = (existing[0] == audit["brief_sha256"] and isinstance(sealed, dict)
-                    and _binding(sealed) == _binding(audit))
+                    and hashlib.sha256(existing[1].encode("utf-8")).hexdigest() == existing[2]
+                    and _binding(sealed) == _binding(audit)
+                    and (sealed.get("derivation_version") != DERIVATION_VERSION
+                         or _canonical(sealed) == payload))
         except (TypeError, ValueError):
             same = False
         if not same:
