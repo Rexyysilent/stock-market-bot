@@ -142,7 +142,7 @@ def main(argv=None):
             result = read_feature_evidence(args.db, args.run_id, ticker=args.ticker)
         except (OSError, ValueError, sqlite3.Error) as exc:
             parser.exit(2, f"Error: {exc}\n")
-        print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
+        print(json.dumps(result, indent=2, ensure_ascii=True, allow_nan=False))
         return 0
     if args.command in ("verify", "monitor-init", "monitor-run", "monitor-status"):
         try:
