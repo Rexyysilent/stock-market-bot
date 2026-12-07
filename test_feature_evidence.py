@@ -268,28 +268,69 @@ class FeatureEvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown archive run", result.stderr)
 
-    def test_replay_keeps_sealed_evidence_when_only_derivation_differs(self):
+    def _seal_older_version(self, version=1):
         import ledger.ingest as ingest_module
-        self.ingest()
-        before = tuple(self.conn.execute("SELECT * FROM feature_evidence_runs").fetchone())
         real = ingest_module.build_feature_evidence
 
+        def older(*args, **kwargs):
+            audit = real(*args, **kwargs)
+            if version is None:
+                del audit["derivation_version"]
+            else:
+                audit["derivation_version"] = version
+            return audit
+        with patch("ledger.ingest.build_feature_evidence", side_effect=older):
+            self.ingest()
+        return real
+
+    @staticmethod
+    def _changed(real):
         def changed(*args, **kwargs):
             audit = real(*args, **kwargs)
-            audit["rows"][0]["eligibility_reasons_note"] = "newer derivation"
             for obs in audit["rows"][0]["observations"]:
                 obs["eligibility_reasons"] = ["some_new_reason"]
             return audit
-        with patch("ledger.ingest.build_feature_evidence", side_effect=changed):
+        return changed
+
+    def test_replay_keeps_sealed_evidence_when_older_derivation_differs(self):
+        real = self._seal_older_version(1)
+        before = tuple(self.conn.execute("SELECT * FROM feature_evidence_runs").fetchone())
+        with patch("ledger.ingest.build_feature_evidence", side_effect=self._changed(real)):
             ingest_file(self.archive, self.conn)
         self.assertEqual(before, tuple(self.conn.execute("SELECT * FROM feature_evidence_runs").fetchone()))
+
+    def test_replay_of_row_lacking_derivation_version_keeps_it_and_reads(self):
+        real = self._seal_older_version(None)
+        before = tuple(self.conn.execute("SELECT * FROM feature_evidence_runs").fetchone())
+        self.assertNotIn("derivation_version", json.loads(before[3]))
+        with patch("ledger.ingest.build_feature_evidence", side_effect=self._changed(real)):
+            ingest_file(self.archive, self.conn)
+        self.assertEqual(before, tuple(self.conn.execute("SELECT * FROM feature_evidence_runs").fetchone()))
+        self.assertEqual(read_feature_evidence(self.db, self.archive.stem)["status"], "recorded")
+
+    def test_same_version_replay_difference_is_a_mutation(self):
+        import ledger.ingest as ingest_module
+        self.ingest()
+        real = ingest_module.build_feature_evidence
+        with patch("ledger.ingest.build_feature_evidence", side_effect=self._changed(real)):
+            with self.assertRaisesRegex(ValueError, "mutation detected"):
+                ingest_file(self.archive, self.conn)
+
+    def test_replay_rejects_stored_row_whose_seal_does_not_match(self):
+        real = self._seal_older_version(1)
+        self.conn.execute("DROP TRIGGER feature_evidence_no_update")
+        self.conn.execute("UPDATE feature_evidence_runs SET payload_sha256=?", ("0" * 64,))
+        self.conn.commit()
+        with patch("ledger.ingest.build_feature_evidence", side_effect=real):
+            with self.assertRaisesRegex(ValueError, "mutation detected"):
+                ingest_file(self.archive, self.conn)
 
     def test_replay_with_binding_mismatch_is_still_rejected(self):
         import ledger.ingest as ingest_module
         self.ingest()
         real = ingest_module.build_feature_evidence
         for key, value in (("cohort_sha256", "0" * 64), ("archive_quality", {"x": 1}),
-                           ("brief_sha256", "1" * 64)):
+                           ("brief_sha256", "1" * 64), ("pipeline_version", "9.9.9")):
             def changed(*args, key=key, value=value, **kwargs):
                 audit = real(*args, **kwargs)
                 audit[key] = value
@@ -329,8 +370,42 @@ class FeatureEvidenceTests(unittest.TestCase):
         self.assertEqual(features["volume_ratio_baseline_immature"],
                          {"feature": "volume_ratio_baseline_immature",
                           "status": "recorded", "value": True})
-        self.assertIn("volume_ratio_baseline_immature", record["eligibility_reasons"])
-        self.assertNotEqual(record["diagnostic_eligibility"], "eligible")
+        self.assertEqual(record["eligibility_reasons"], ["volume_ratio_baseline_immature"])
+        self.assertEqual(record["diagnostic_eligibility"], "ineligible")
+
+    def test_immature_marker_without_recorded_z_does_not_block(self):
+        data = document()
+        data["sections"]["technicals"][0].update(
+            rsi=55.0, volume_ratio_z=None, volume_ratio_baseline_n=3,
+            volume_ratio_baseline_immature=True)
+        record = self.row(self.ingest(data))["observations"][0]
+        self.assertEqual(record["eligibility_reasons"], [])
+        self.assertEqual(record["diagnostic_eligibility"], "eligible")
+
+    def test_mature_baseline_with_recorded_z_is_eligible(self):
+        data = document()
+        data["sections"]["technicals"][0].update(
+            volume_ratio_z=3.0, volume_ratio_baseline_n=30,
+            volume_ratio_baseline_immature=False)
+        record = self.row(self.ingest(data))["observations"][0]
+        self.assertEqual(record["diagnostic_eligibility"], "eligible")
+
+    def test_only_boolean_markers_is_not_a_recorded_measurement(self):
+        data = document()
+        row = data["sections"]["technicals"][0]
+        for name in ("rsi", "daily_change_pct", "rsi_divergence"):
+            row.pop(name)
+        row["vulture"] = False
+        record = self.row(self.ingest(data))["observations"][0]
+        self.assertEqual(record["diagnostic_eligibility"], "unknown")
+        self.assertIn("no_recorded_measurement", record["eligibility_reasons"])
+
+    def test_nonutc_offset_date_differing_from_session_is_flagged(self):
+        data = document()
+        data["sections"]["technicals"][0]["as_of"] = "2026-11-29T23:00:00+09:00"
+        data["sections"]["technicals"][0]["observed_at"] = "2026-11-30T21:59:00Z"
+        record = self.row(self.ingest(data))["observations"][0]
+        self.assertIn("source_timestamp_session_mismatch", record["eligibility_reasons"])
 
     def test_equal_numeric_values_are_not_a_conflict(self):
         data = document()

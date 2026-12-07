@@ -65,7 +65,11 @@ does not invent a reason why an unclassified observation was not selected.
 
 The audit payload is sealed and bound to the original archive, quality record,
 cohort and pipeline era. SQLite rejects updates/deletes through ordinary writes;
-read/replay also checks the seal. This is local integrity checking, not an
+read/replay also checks the seal. Replay verifies the stored row's own seal and its
+archive binding (run, pipeline version, brief, cohort, quality record). The first sealed
+derivation of an older derivation version stays authoritative: replay never refreshes it,
+so older rows keep their original classification/eligibility derivation. A replay that
+differs from a row sealed at the current derivation version is rejected as a mutation. This is local integrity checking, not an
 external custody attestation. The additive diagnostic changes no historical
 archive, production classification, outcome, frozen policy or measurement era.
 Its current feature scope is technical observations; it does not claim complete
